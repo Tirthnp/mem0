@@ -72,6 +72,13 @@ def main() -> int:
                     touch_handoff_heartbeat()
                     time.sleep(0.25)
             # Hooks capture the conversation before handoff; the worker only flushes it.
+            # Re-read the paused setting here: the pause may have landed after
+            # the hook handed this packet off, and a detached worker must not
+            # upload while paused. The handoff file is kept (completed stays
+            # False), so the packet is held and delivered after resume.
+            if store.is_paused():
+                print(json.dumps({"status": "paused", "reason": "paused"}, sort_keys=True), flush=True)
+                return 0
             result = checkpoint_session(store, hook_input, reason)
             print(json.dumps(result, sort_keys=True), flush=True)
             completed = result.get("status") in {

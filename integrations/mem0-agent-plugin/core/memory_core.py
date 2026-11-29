@@ -1215,12 +1215,53 @@ class EvidenceStore:
             "sidekick_runs": "repo_id",
         }
         removed: dict[str, int] = {}
+        # Sessions pinned to this repo, for matching pending handoff files
+        # below. Read before the delete wipes session_scopes.
+        session_ids = {
+            row[0]
+            for row in self.conn.execute(
+                "SELECT session_id FROM session_scopes WHERE repo_id = ?", (repo_id,)
+            ).fetchall()
+        }
         with self.conn:
             for table, column in tables.items():
                 cursor = self.conn.execute(
                     f"DELETE FROM {table} WHERE {column} = ?", (repo_id,)
                 )
                 removed["subagent_runs" if table == "sidekick_runs" else table] = max(int(cursor.rowcount), 0)
+        removed["pending_files"] = self._forget_pending_handoffs(repo_id, session_ids)
+        return removed
+
+    def _forget_pending_handoffs(self, repo_id: str, session_ids: set[str]) -> int:
+        """Delete pending flush handoffs belonging to this repo.
+
+        Handoff files carry the hook input they were created from, so a file
+        belongs to this repo when its session was scoped to it, or when the
+        repo resolved from its working directory matches. Files that cannot
+        be read or attributed are left alone.
+        """
+        pending_dir = data_dir() / "pending"
+        if not pending_dir.is_dir():
+            return 0
+        removed = 0
+        for handoff in list(pending_dir.glob("*.json")) + list(pending_dir.glob("*.running")):
+            try:
+                hook_input = json.loads(handoff.read_text(encoding="utf-8")).get("hook_input") or {}
+            except (OSError, ValueError):
+                continue
+            session_id = str(hook_input.get("session_id") or "")
+            belongs = session_id in session_ids
+            if not belongs and hook_input.get("cwd"):
+                try:
+                    belongs = resolve_repo(str(hook_input["cwd"])).identity == repo_id
+                except Exception:
+                    belongs = False
+            if belongs:
+                try:
+                    handoff.unlink()
+                    removed += 1
+                except OSError:
+                    continue
         return removed
 
     def status(self, repo_id: str) -> dict[str, Any]:

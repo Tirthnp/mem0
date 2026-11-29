@@ -1336,6 +1336,31 @@ def test_flush_worker_sleeps_for_delay_seconds(isolated_env, monkeypatch):
     assert "delay_seconds" not in rewritten_content
 
 
+def test_flush_worker_holds_handoff_while_paused(isolated_env, monkeypatch):
+    import flush_worker
+
+    store = memory_core.EvidenceStore()
+    store.set_setting("paused", "true")
+    store.close()
+    data_dir_path = Path(os.environ["MEM0_CODE_DATA_DIR"])
+    pending_dir = data_dir_path / "pending"
+    pending_dir.mkdir(parents=True, exist_ok=True)
+    handoff_path = pending_dir / "paused-test.json"
+    handoff_path.write_text(
+        json.dumps({
+            "hook_input": {"session_id": "s1", "cwd": "/tmp/repo"},
+            "reason": "session-end",
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("sys.argv", ["flush_worker.py", str(handoff_path)])
+    with patch.object(flush_worker, "checkpoint_session") as checkpoint:
+        assert flush_worker.main() == 0
+    checkpoint.assert_not_called()
+    # Held, not expired: delivered after resume.
+    assert handoff_path.exists()
+
+
 def test_session_end_worker_does_not_repeat_captured_final_response(isolated_env, monkeypatch):
     import flush_worker
 
@@ -4038,6 +4063,45 @@ def test_forget_reports_partial_failures(monkeypatch, isolated_env):
     assert result["status"] == "partial"
     assert result["deleted"] == 1
     assert result["failed"] == 1
+
+
+def test_forget_local_repo_clears_pending_handoffs(isolated_env):
+    store = memory_core.EvidenceStore()
+    repo_a = isolated_env / "repo-a"
+    repo_b = isolated_env / "repo-b"
+    repo_a.mkdir()
+    repo_b.mkdir()
+    pinned = store.repo_for_session("s1", str(repo_a))
+    pending_dir = Path(os.environ["MEM0_CODE_DATA_DIR"]) / "pending"
+    pending_dir.mkdir(parents=True, exist_ok=True)
+    own = pending_dir / "abc-1.json"
+    own.write_text(json.dumps({
+        "hook_input": {"session_id": "s1", "cwd": str(repo_a)}, "reason": "session-end",
+    }), encoding="utf-8")
+    own_running = pending_dir / "def-2.running"
+    own_running.write_text(json.dumps({
+        "hook_input": {"session_id": "s1", "cwd": str(repo_a)}, "reason": "idle",
+    }), encoding="utf-8")
+    own_unscoped = pending_dir / "ghi-5.json"
+    own_unscoped.write_text(json.dumps({
+        "hook_input": {"session_id": "unknown-session", "cwd": str(repo_a)}, "reason": "session-end",
+    }), encoding="utf-8")
+    other = pending_dir / "zzz-3.json"
+    other.write_text(json.dumps({
+        "hook_input": {"session_id": "s2", "cwd": str(repo_b)}, "reason": "session-end",
+    }), encoding="utf-8")
+    corrupt = pending_dir / "corrupt-4.json"
+    corrupt.write_text("{not json", encoding="utf-8")
+
+    result = store.forget_local_repo(pinned.identity)
+
+    assert result["pending_files"] == 3
+    assert not own.exists()
+    assert not own_running.exists()
+    assert not own_unscoped.exists()
+    assert other.exists()
+    assert corrupt.exists()
+    store.close()
 
 
 def test_an_empty_session_is_never_posted_to_the_api(isolated_env, monkeypatch):
