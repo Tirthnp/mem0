@@ -1,3 +1,6 @@
+import json
+import math
+
 import pytest
 
 from mem0.utils.scoring import (
@@ -154,6 +157,38 @@ class TestScoreAndRank:
         results = [{"id": "a", "score": 0.8, "payload": {"data": "mem a"}}]
         scored = score_and_rank(results, {}, {}, threshold=0.1, top_k=10)
         assert "score_details" not in scored[0]
+
+
+class TestScoreAndRankNonFiniteScores:
+    def test_nan_semantic_score_excluded_regardless_of_order(self):
+        bad = {"id": "invalid", "score": float("nan"), "payload": {"data": "invalid score"}}
+        good = {"id": "valid", "score": 0.9, "payload": {"data": "valid score"}}
+        low = {"id": "low", "score": 0.2, "payload": {"data": "below threshold"}}
+        # NaN < threshold is always False, so without the guard the NaN
+        # candidate bypasses threshold filtering and displaces the valid one
+        # when it comes first.
+        for candidates in ([bad, good, low], [good, bad, low]):
+            scored = score_and_rank(candidates, {}, {}, threshold=0.5, top_k=1)
+            assert [(r["id"], r["score"]) for r in scored] == [("valid", 0.9)]
+
+    def test_infinite_semantic_scores_excluded(self):
+        results = [
+            {"id": "pos-inf", "score": float("inf"), "payload": {}},
+            {"id": "neg-inf", "score": float("-inf"), "payload": {}},
+            {"id": "valid", "score": 0.9, "payload": {"data": "valid score"}},
+        ]
+        scored = score_and_rank(results, {}, {}, threshold=0.5, top_k=10)
+        assert [r["id"] for r in scored] == ["valid"]
+        assert all(math.isfinite(r["score"]) for r in scored)
+
+    def test_nonfinite_scores_keep_results_json_serializable(self):
+        results = [
+            {"id": "invalid", "score": float("nan"), "payload": {"data": "invalid score"}},
+            {"id": "valid", "score": 0.9, "payload": {"data": "valid score"}},
+        ]
+        scored = score_and_rank(results, {}, {}, threshold=0.5, top_k=10)
+        # Strict serialization must not raise on a NaN score.
+        assert json.loads(json.dumps(scored, allow_nan=False)) == scored
 
 
 class TestEntityBoostWeight:

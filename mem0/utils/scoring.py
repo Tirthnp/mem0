@@ -74,6 +74,10 @@ def score_and_rank(
     Threshold gates the semantic score BEFORE combining -- candidates
     below the threshold are excluded even if BM25/entity would boost them.
 
+    Candidates with non-finite semantic scores (NaN, +/-inf) are excluded:
+    NaN comparisons are always False, so such a candidate would otherwise
+    bypass the threshold check and could displace valid memories.
+
     The divisor adapts based on which signals are active:
         - Semantic only: max_possible = 1.0
         - Semantic + BM25: max_possible = 2.0
@@ -108,6 +112,12 @@ def score_and_rank(
             continue
 
         semantic_score = result.get("score") or 0.0
+        if not math.isfinite(semantic_score):
+            # A non-finite provider score carries no similarity ordering:
+            # NaN < threshold is always False, so without this check the
+            # candidate would bypass threshold filtering, displace valid
+            # memories, and break strict JSON serialization downstream.
+            continue
         if semantic_score < threshold:
             continue
 
