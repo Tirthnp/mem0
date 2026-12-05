@@ -316,6 +316,24 @@ def test_list(faiss_instance):
         assert result.payload["category"] == "A"
 
 
+def test_list_top_k_boundaries(faiss_instance):
+    # Regression for #8223: top_k=0 returned one memory instead of none,
+    # and top_k=None raised TypeError instead of listing everything.
+    faiss_instance.docstore = {
+        "id1": {"name": "vector1", "category": "A"},
+        "id2": {"name": "vector2", "category": "B"},
+        "id3": {"name": "vector3", "category": "A"},
+    }
+
+    assert faiss_instance.list(top_k=0) == [[]]
+
+    results = faiss_instance.list(top_k=1)
+    assert len(results[0]) == 1
+
+    results = faiss_instance.list(top_k=None)
+    assert len(results[0]) == 3
+
+
 def test_list_uninitialized_index_returns_nested_list(faiss_instance):
     # Regression for the List[List[OutputData]] contract: callers (e.g.
     # Memory.delete_all) do `vector_store.list(filters=...)[0]`, so an

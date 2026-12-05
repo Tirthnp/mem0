@@ -621,13 +621,14 @@ class FAISS(VectorStoreBase):
             "distance": self.distance_strategy,
         }
 
-    def list(self, filters: Optional[Dict] = None, top_k: int = 100) -> List[OutputData]:
+    def list(self, filters: Optional[Dict] = None, top_k: Optional[int] = 100) -> List[OutputData]:
         """
         List all vectors in a collection.
 
         Args:
             filters (Optional[Dict], optional): Filters to apply to the list. Defaults to None.
-            top_k (int, optional): Number of vectors to return. Defaults to 100.
+            top_k (Optional[int], optional): Number of vectors to return. Defaults to 100.
+                None means no limit, matching the VectorStoreBase.list() default.
 
         Returns:
             List[OutputData]: List of vectors.
@@ -642,6 +643,9 @@ class FAISS(VectorStoreBase):
             if filters and not self._apply_filters(payload, filters):
                 continue
 
+            if top_k is not None and count >= top_k:
+                break
+
             payload_copy = payload.copy()
 
             results.append(
@@ -653,8 +657,6 @@ class FAISS(VectorStoreBase):
             )
 
             count += 1
-            if count >= top_k:
-                break
 
         return [results]
 
